@@ -53,13 +53,20 @@ static LEVELS: [AtomicU8; BANDS] = [const { AtomicU8::new(0) }; BANDS];
 static POSTED: AtomicBool = AtomicBool::new(false);
 
 pub fn start(hwnd: HWND) {
-    TARGET.store(hwnd.0 as isize, Ordering::Release);
+    aim(hwnd);
     let worker = WORKER.get_or_init(|| {
         let (tx, rx) = channel();
         std::thread::spawn(move || run(&rx));
         tx
     });
     let _ = worker.send(Command::Start);
+}
+
+fn aim(hwnd: HWND) {
+    if TARGET.swap(hwnd.0 as isize, Ordering::AcqRel) != hwnd.0 as isize {
+        // One sent to a window that was destroyed is never handled.
+        POSTED.store(false, Ordering::Release);
+    }
 }
 
 /// The bars fall on their own until they settle, and then the thread sleeps.
@@ -114,9 +121,16 @@ fn animate(inbox: &Receiver<Command>, meter: &mut Meter) {
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
-        let heard = capture
-            .as_ref()
-            .is_some_and(|c| c.drain(&mut meter.samples).unwrap_or(false));
+        let heard = match capture.as_ref().map(|c| c.drain(&mut meter.samples)) {
+            Some(Ok(heard)) => heard,
+            // It stops working for good when the format of the device changes:
+            // the next check opens it again.
+            Some(Err(_)) => {
+                capture = None;
+                false
+            }
+            None => false,
+        };
         // With nothing playing Windows delivers no data: don't keep measuring
         // the last samples.
         if stopping || !heard {
@@ -363,6 +377,16 @@ mod tests {
                 assert!((*level > 0.3) == (i == band), "{hz} Hz: {:?}", meter.levels);
             }
         }
+    }
+
+    #[test]
+    fn a_lost_notification_does_not_silence_the_next_window() {
+        aim(HWND(2 as *mut _));
+        POSTED.store(true, Ordering::Release);
+        aim(HWND(2 as *mut _));
+        assert!(POSTED.load(Ordering::Acquire));
+        aim(HWND(3 as *mut _));
+        assert!(!POSTED.load(Ordering::Acquire));
     }
 
     #[test]
