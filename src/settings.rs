@@ -57,6 +57,11 @@ static BACKGROUNDS: &[&str] = &[
 static INKS: &[&str] = &[
     "#ebebf0", "#ffffff", "#9fc5ff", "#c9b0ff", "#9be8c0", "#ffb3ba", "#ffd9a0", "#18181c",
 ];
+static EFFECTS: &[(&str, &str)] = &[
+    ("Ninguno", "none"),
+    ("Desenfoque", "blur"),
+    ("Acrílico", "acrylic"),
+];
 static MONITORS: &[(&str, &str)] = &[
     ("Principal", "primary"),
     ("Secundaria", "secondary"),
@@ -228,6 +233,15 @@ static TABS: [(&str, &[Row]); 5] = [
                 step: 5,
                 field: |c| &mut c.topbar_text_size,
             },
+            Row::Slider {
+                label: "Opacidad de la canción",
+                key: "song_opacity",
+                unit: " %",
+                min: 0,
+                max: 100,
+                step: 1,
+                field: |c| &mut c.song_opacity,
+            },
             Row::Choice {
                 label: "Fecha del reloj",
                 key: "clock_date",
@@ -266,11 +280,7 @@ static TABS: [(&str, &[Row]); 5] = [
             Row::Choice {
                 label: "Efecto",
                 key: "dock_effect",
-                options: &[
-                    ("Ninguno", "none"),
-                    ("Desenfoque", "blur"),
-                    ("Acrílico", "acrylic"),
-                ],
+                options: EFFECTS,
             },
             Row::Colors {
                 label: "Color",
@@ -305,11 +315,7 @@ static TABS: [(&str, &[Row]); 5] = [
             Row::Choice {
                 label: "Efecto",
                 key: "topbar_effect",
-                options: &[
-                    ("Ninguno", "none"),
-                    ("Desenfoque", "blur"),
-                    ("Acrílico", "acrylic"),
-                ],
+                options: EFFECTS,
             },
             Row::Colors {
                 label: "Color",

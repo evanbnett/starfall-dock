@@ -1,4 +1,4 @@
-//! Card with the current song. The song in the bar turns into it: one black
+//! Card with the current song. The song in the bar turns into it: one dark
 //! shape that grows, like the island of the iPhone.
 
 use std::cell::Cell;
@@ -19,9 +19,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 
 use crate::anim::{Frames, Motion, WM_APP_FRAME, lerp};
+use crate::config::{self, Config};
 use crate::equalizer;
 use crate::media::{self, Track};
-use crate::render::{WHITE, draw_image, fill_rounded, stroke_rounded};
+use crate::render::{WHITE, clear_rounded, draw_image, fill_rounded, stroke_rounded};
 use crate::text::{Font, TextRenderer};
 use crate::topbar::{ellipsize, pressed_since_last_call};
 use crate::util::{set_z, unpack_point};
@@ -97,6 +98,8 @@ struct Player {
     /// Like the text of the bar.
     small: TextRenderer,
     track: Track,
+    /// Alpha of the background.
+    alpha: u8,
     levels: [u8; equalizer::BANDS],
     /// From the bar (0) to the card (1).
     motion: Motion,
@@ -137,7 +140,7 @@ pub fn is_open() -> bool {
 
 /// Opens the card from `anchor`, the song in `bar` in screen coordinates, or
 /// closes it.
-pub fn toggle(bar: HWND, anchor: RECT, dpi: u32, bar_text: f32) {
+pub fn toggle(bar: HWND, anchor: RECT, dpi: u32, config: &Config) {
     let owner = ACTIVE.get();
     if owner != bar && !owner.is_invalid() {
         destroy();
@@ -149,7 +152,7 @@ pub fn toggle(bar: HWND, anchor: RECT, dpi: u32, bar_text: f32) {
     if open.is_none()
         && let Some(track) = media::current()
     {
-        create(bar, anchor, dpi, bar_text, track);
+        create(bar, anchor, dpi, config, track);
     }
 }
 
@@ -175,6 +178,14 @@ pub fn update(track: Option<&Track>) {
     });
 }
 
+/// The settings changed while the card is open.
+pub fn configure(config: &Config) {
+    with_player(|p| {
+        p.alpha = config::alpha(config.song_opacity);
+        p.present();
+    });
+}
+
 pub fn set_levels(levels: [u8; equalizer::BANDS]) {
     with_player(|p| {
         p.levels = levels;
@@ -185,8 +196,8 @@ pub fn set_levels(levels: [u8; equalizer::BANDS]) {
     });
 }
 
-fn create(bar: HWND, anchor: RECT, dpi: u32, bar_text: f32, track: Track) {
-    let Some(mut player) = Player::new(anchor, dpi, bar_text, track) else {
+fn create(bar: HWND, anchor: RECT, dpi: u32, config: &Config, track: Track) {
+    let Some(mut player) = Player::new(anchor, dpi, config, track) else {
         return;
     };
     unsafe {
@@ -246,7 +257,7 @@ fn minutes(seconds: i64) -> String {
 }
 
 impl Player {
-    fn new(anchor: RECT, dpi: u32, bar_text: f32, track: Track) -> Option<Player> {
+    fn new(anchor: RECT, dpi: u32, config: &Config, track: Track) -> Option<Player> {
         let scale = dpi as f32 / 96.0;
         let px = |logical: f32| (logical * scale).round() as i32;
         let screen = crate::appbar::monitor_at(POINT {
@@ -288,9 +299,10 @@ impl Player {
             corner: (0, 0),
             text: TextRenderer::new(width, px(30.0), scale * 0.94)?,
             title: TextRenderer::new(width, px(30.0), scale * TITLE_SCALE)?,
-            small: TextRenderer::new(width, px(30.0), scale * bar_text)?,
+            small: TextRenderer::new(width, px(30.0), scale * config.text_scale())?,
             icons: TextRenderer::new(px(BUTTON), px(BUTTON), scale * 1.5)?,
             track,
+            alpha: config::alpha(config.song_opacity),
             levels: [0; equalizer::BANDS],
             motion: Motion::glide(0.0, 1.0, OPEN_MS),
             frames: None,
@@ -618,7 +630,9 @@ impl Player {
                 fill_rounded(canvas, shadow, radius + out, color);
             }
         }
-        let back = Color::from_rgba8(8, 8, 10, (255.0 * solid) as u8);
+        // Only around the card: under it, it would be seen through.
+        clear_rounded(canvas, rect, radius);
+        let back = Color::from_rgba8(8, 8, 10, (self.alpha as f32 * solid) as u8);
         fill_rounded(canvas, rect, radius, back);
         if let Some(inner) = rect.inset(0.5, 0.5) {
             stroke_rounded(canvas, inner, radius, white((26.0 * opening) as u8), s);

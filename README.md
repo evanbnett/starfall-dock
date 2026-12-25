@@ -97,6 +97,7 @@ Click the dock icon in the tray, or choose **Ajustes…** in the dock menu, to c
 | `icon_size` | `40` | Icon size at 100% scaling, from 16 to 256 |
 | `dock_opacity` | `78` | How solid the background of the dock is, from 0 (transparent) to 100 |
 | `topbar_opacity` | `78` | The same for the top bar |
+| `song_opacity` | `90` | The same for the song card |
 | `dock_margin` | `0` | Gap between the dock and the edge of the screen, up to 100 |
 | `topbar_height` | `30` | Height of the top bar, from 24 to 64 |
 | `topbar_style` | `"full"` | `"full"`, `"floating"` or `"islands"` |

@@ -405,6 +405,18 @@ pub fn fill_rounded(pixmap: &mut Pixmap, rect: Rect, radius: f32, color: Color) 
     }
 }
 
+/// Leaves a rounded hole in what was there.
+pub fn clear_rounded(pixmap: &mut Pixmap, rect: Rect, radius: f32) {
+    if let Some(path) = rounded_path(rect, radius) {
+        let paint = Paint {
+            blend_mode: tiny_skia::BlendMode::DestinationOut,
+            ..solid(Color::BLACK)
+        };
+        let whole = Transform::identity();
+        pixmap.fill_path(&path, &paint, FillRule::Winding, whole, None);
+    }
+}
+
 /// Image at its natural size with rounded corners.
 pub fn draw_rounded(pixmap: &mut Pixmap, image: &Pixmap, x: i32, y: i32, radius: f32) {
     let (w, h) = (image.width() as f32, image.height() as f32);

@@ -385,6 +385,9 @@ impl Topbar {
         let old = std::mem::replace(&mut self.config, config.clone());
         self.info = self.sampler.sample(config);
         self.sync_equalizer();
+        if old.song_opacity != config.song_opacity && player::is_active(self.hwnd) {
+            player::configure(config);
+        }
         if old.topbar_text_size != config.topbar_text_size {
             self.text = None;
         }
@@ -1328,7 +1331,7 @@ impl Topbar {
                         bottom: self.top + self.bar_bottom() - inset,
                     };
                     let dpi = (self.scale * 96.0).round() as u32;
-                    player::toggle(self.hwnd, anchor, dpi, self.config.text_scale());
+                    player::toggle(self.hwnd, anchor, dpi, &self.config);
                     // The song leaves the bar.
                     self.redraw();
                 }

@@ -161,6 +161,8 @@ pub struct Config {
     /// How solid the background of each bar is, from 0 to 100.
     pub dock_opacity: u32,
     pub topbar_opacity: u32,
+    /// The same for the song card.
+    pub song_opacity: u32,
     /// Gap between the dock and the edge of the screen, at 96 DPI.
     pub dock_margin: u32,
     /// At 96 DPI.
@@ -219,6 +221,7 @@ impl Default for Config {
             show_topbar: true,
             dock_opacity: 78,
             topbar_opacity: 78,
+            song_opacity: 90,
             dock_margin: 0,
             topbar_height: 30,
             topbar_style: TopbarStyle::Full,
