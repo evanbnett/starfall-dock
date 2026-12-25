@@ -4,28 +4,30 @@ use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, S
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
     CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HBITMAP,
-    HDC, HGDIOBJ, ReleaseDC, SelectObject,
+    HDC, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MonitorFromWindow, ReleaseDC, SelectObject,
 };
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, GetDpiForWindow,
     SetProcessDpiAwarenessContext,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+};
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_POSCHANGED, ABN_WINDOWARRANGE};
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
     DeregisterShellHookWindow, DestroyWindow, GWLP_USERDATA, GetCursorPos, GetForegroundWindow,
     GetWindowLongPtrW, HSHELL_HIGHBIT, HSHELL_WINDOWACTIVATED, HSHELL_WINDOWCREATED,
-    HSHELL_WINDOWDESTROYED, HWND_BOTTOM, HWND_TOPMOST, IDC_ARROW, KillTimer, LoadCursorW,
-    PostQuitMessage, RegisterClassW, RegisterShellHookWindow, RegisterWindowMessageW,
-    SPI_GETWORKAREA, SPI_SETWORKAREA, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, ULW_ALPHA,
-    UPDATELAYEREDWINDOWINFO, UpdateLayeredWindow, UpdateLayeredWindowIndirect, WM_APP, WM_COMMAND,
-    WM_DESTROY, WM_DPICHANGED, WM_ENDSESSION, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_NCCREATE, WM_NCDESTROY, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WM_WINDOWPOSCHANGED,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
-    WindowFromPoint,
+    HSHELL_WINDOWDESTROYED, HWND_BOTTOM, HWND_TOPMOST, IDC_ARROW, IsIconic, IsWindowVisible,
+    KillTimer, LoadCursorW, PostQuitMessage, RegisterClassW, RegisterShellHookWindow,
+    RegisterWindowMessageW, SPI_GETWORKAREA, SPI_SETWORKAREA, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, ULW_ALPHA, UPDATELAYEREDWINDOWINFO, UpdateLayeredWindow,
+    UpdateLayeredWindowIndirect, WM_APP, WM_CAPTURECHANGED, WM_COMMAND, WM_DESTROY, WM_DPICHANGED,
+    WM_ENDSESSION, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WM_WINDOWPOSCHANGED, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
 };
 use windows::core::PCWSTR;
 
@@ -326,7 +328,7 @@ pub fn compute_dock_rect(state: &mut AppState) -> (i32, i32, i32, i32) {
         // Only the visible bar is reserved, not the full height: the top ~55px
         // are room for the tooltip and for magnified icons to grow. Overlapping
         // a maximized window there is exactly how the macOS dock behaves.
-        crate::appbar::reserve(state, m.bar_h.ceil() as i32)
+        crate::appbar::reserve(state, (m.bar_h + m.margin).ceil() as i32)
     } else {
         None
     };
@@ -428,6 +430,67 @@ pub fn present(state: &mut AppState) {
     dib.blit(pixmap);
     dib.push_to(*hwnd, *win_x, *win_y);
     state.dirty = false;
+    sync_backdrop(state);
+}
+
+/// Moves the background effect to where the bar is now.
+fn sync_backdrop(state: &mut AppState) {
+    let bar = state
+        .bar
+        .filter(|_| !state.fullscreen_app && state.game.is_none())
+        .map(|r| RECT {
+            left: state.win_x + r.left().round() as i32,
+            top: state.win_y + r.top().round() as i32,
+            right: state.win_x + r.right().round() as i32,
+            bottom: state.win_y + r.bottom().round() as i32,
+        });
+    let effect = state.config.dock_effect;
+    state.backdrop.update(
+        state.hwnd,
+        effect,
+        bar.as_slice(),
+        state.config.dock_radius > 0,
+    );
+}
+
+/// Hides the dock and the topbar while a game is the active window. Fullscreen
+/// ones are announced by the shell, but not those in a window.
+fn sync_game(state: &mut AppState) {
+    let window = unsafe { GetForegroundWindow() };
+    // There is none for a moment when switching windows.
+    if window.is_invalid() {
+        return;
+    }
+    let here = |window: HWND| unsafe {
+        MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST)
+            == MonitorFromWindow(state.hwnd, MONITOR_DEFAULTTONEAREST)
+    };
+    let is_game = |window: HWND| {
+        crate::apps::window_exe(window)
+            .is_some_and(|exe| crate::games::is_game(&exe, &state.config))
+    };
+    let window = if here(window) {
+        Some(window)
+    } else {
+        // Using another monitor does not take the game off this one.
+        state.game.filter(|&game| {
+            here(game) && unsafe { IsWindowVisible(game).as_bool() && !IsIconic(game).as_bool() }
+        })
+    };
+    let game = window.filter(|&w| state.config.hide_in_games && is_game(w));
+    let in_game = game.is_some();
+    crate::topbar::set_hidden(in_game);
+    if std::mem::replace(&mut state.game, game).is_some() == in_game {
+        return;
+    }
+    if in_game {
+        cancel_tooltip(state);
+    }
+    let show = if in_game { SW_HIDE } else { SW_SHOWNOACTIVATE };
+    unsafe {
+        let _ = ShowWindow(state.hwnd, show);
+    }
+    sync_backdrop(state);
 }
 
 /// On top of everything, unless there is a fullscreen app.
@@ -537,7 +600,8 @@ fn cancel_tooltip(state: &mut AppState) {
 /// window and leave the strip at alpha 0: invisible and, worse, unable to
 /// receive the `WM_MOUSEMOVE` that shows the dock again.
 fn hidden_offset(state: &AppState) -> f32 {
-    (Metrics::new(state).bar_h - REVEAL_PX).max(0.0)
+    let m = Metrics::new(state);
+    (m.bar_h + m.margin - REVEAL_PX).max(0.0)
 }
 
 fn sync_autohide_target(state: &mut AppState) {
@@ -639,14 +703,20 @@ fn apply_config(state: &mut AppState, next: Config) {
         return;
     }
     crate::util::dbg_log!("config: {next:?}");
+    crate::anim::set_enabled(next.animations);
     crate::settings::refresh();
-    let only_colors = next
-        == Config {
-            dock_opacity: next.dock_opacity,
-            topbar_opacity: next.topbar_opacity,
-            ..state.config.clone()
-        };
-    if only_colors {
+    let geometry = |c: &Config| {
+        let sizes = [c.icon_size, c.dock_gap, c.dock_zoom, c.dock_margin];
+        let windows = [c.autohide, c.reserve_space, c.hide_taskbar, c.show_topbar];
+        (
+            sizes,
+            windows,
+            [c.show_trash, c.show_desktop],
+            c.dock_order.clone(),
+        )
+    };
+    let only_looks = geometry(&next) == geometry(&state.config);
+    if only_looks {
         // Dragging the slider: no need to negotiate the space again.
         state.config = next;
         crate::topbar::configure(&state.config);
@@ -682,7 +752,9 @@ fn apply_config(state: &mut AppState, next: Config) {
     } else {
         crate::topbar::open(state.hwnd, &state.config);
     }
-    if (state.config.show_trash, state.config.show_desktop) != (old.show_trash, old.show_desktop) {
+    if (state.config.show_trash, state.config.show_desktop) != (old.show_trash, old.show_desktop)
+        || state.config.dock_order != old.dock_order
+    {
         crate::taskbar::reload(state);
     }
     if autohide != old.autohide {
@@ -772,6 +844,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 HSHELL_WINDOWCREATED | HSHELL_WINDOWDESTROYED | HSHELL_WINDOWACTIVATED
             ) {
                 SetTimer(Some(hwnd), TIMER_WINDOWS, WINDOWS_DEBOUNCE_MS, None);
+                crate::topbar::window_changed();
             }
             return LRESULT(0);
         }
@@ -784,18 +857,39 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             WM_MOUSELEAVE => {
                 state.tracking_mouse = false;
                 // During a drag, `drag_leave` decides.
-                if !state.dragging {
+                if !state.dragging && !state.moving {
                     on_mouse_leave(state);
                 }
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
                 state.lbutton_down = true;
+                let (x, y) = client_point(lparam);
+                state.pressed = crate::render::hit_test(state, x, y)
+                    .filter(|&i| is_movable(state, i))
+                    .map(|i| (i, x));
                 LRESULT(0)
             }
             WM_LBUTTONUP => {
                 state.lbutton_down = false;
-                on_left_click(state, lparam);
+                state.pressed = None;
+                if state.moving {
+                    // Saves the order in `WM_CAPTURECHANGED`.
+                    let _ = ReleaseCapture();
+                } else {
+                    on_left_click(state, lparam);
+                }
+                LRESULT(0)
+            }
+            WM_CAPTURECHANGED => {
+                if std::mem::take(&mut state.moving) {
+                    state.pressed = None;
+                    state.lbutton_down = false;
+                    save_order(state);
+                    if cursor_over(state).is_none() {
+                        on_mouse_leave(state);
+                    }
+                }
                 LRESULT(0)
             }
             WM_TIMER => {
@@ -981,6 +1075,7 @@ unsafe fn run_item_menu(ptr: *mut AppState, index: usize) {
     const REVEAL: usize = 3;
     const CLOSE: usize = 4;
     const EMPTY_TRASH: usize = 5;
+    const GAME: usize = 6;
     const FIRST_WINDOW: usize = 100;
 
     // Copies: the list may change while the menu is open.
@@ -991,7 +1086,7 @@ unsafe fn run_item_menu(ptr: *mut AppState, index: usize) {
         let m = Metrics::new(state);
         let anchor = POINT {
             x: state.win_x + item.base_x as i32,
-            y: state.win_y + (state.win_h as f32 - m.bar_h) as i32,
+            y: state.win_y + m.bar_top(state.win_h as f32) as i32,
         };
         (
             state.hwnd,
@@ -1001,6 +1096,13 @@ unsafe fn run_item_menu(ptr: *mut AppState, index: usize) {
             anchor,
         )
     };
+
+    // Only open apps say for sure which executable they are.
+    let game = windows
+        .first()
+        .and_then(|&window| crate::apps::window_exe(window))
+        .zip(config(hwnd).filter(|c| c.hide_in_games))
+        .map(|(exe, config)| (crate::games::is_game(&exe, &config), exe));
 
     let mut entries = Vec::new();
     if source == PinSource::Trash {
@@ -1028,6 +1130,10 @@ unsafe fn run_item_menu(ptr: *mut AppState, index: usize) {
                 entries.push(MenuEntry::item(REVEAL, "Abrir ubicación del archivo"));
             }
         }
+        if let Some((is_game, _)) = game {
+            let label = "Es un juego: ocultar el dock y la barra";
+            entries.push(MenuEntry::check(GAME, label, is_game));
+        }
         if !windows.is_empty() {
             entries.push(MenuEntry::Separator);
             entries.push(MenuEntry::item(
@@ -1053,6 +1159,16 @@ unsafe fn run_item_menu(ptr: *mut AppState, index: usize) {
         Some(CLOSE) => {
             crate::apps::release_focus(&windows);
             windows.iter().copied().for_each(crate::apps::close);
+        }
+        Some(GAME) => {
+            if let (Some((is_game, exe)), Some(mut config)) = (game, config(hwnd)) {
+                crate::games::mark(&exe, !is_game, &mut config);
+                for (key, list) in [("games", &config.games), ("not_games", &config.not_games)] {
+                    let names: toml_edit::Value = list.iter().map(String::as_str).collect();
+                    crate::config::save(key, names);
+                }
+                change_config(hwnd, config);
+            }
         }
         Some(EMPTY_TRASH) => crate::shell::empty_recycle_bin(hwnd),
         Some(id) => {
@@ -1089,6 +1205,7 @@ fn on_appbar_notify(state: &mut AppState, notify: u32, entering: bool) {
         ABN_FULLSCREENAPP => {
             state.fullscreen_app = entering;
             set_z(state.hwnd, z_order(state));
+            sync_backdrop(state);
         }
         _ => {}
     }
@@ -1121,6 +1238,11 @@ fn on_mouse_move(state: &mut AppState, lparam: LPARAM) {
     state.cursor_x = Some(x);
     crate::animation::update_targets(state);
     ensure_anim_timer(state, true);
+    if move_item(state, x) {
+        cancel_tooltip(state);
+        present(state);
+        return;
+    }
 
     // The tooltip is re-armed only when the icon changes; moving within the
     // same one does not restart the countdown.
@@ -1136,9 +1258,61 @@ fn on_mouse_move(state: &mut AppState, lparam: LPARAM) {
     present(state);
 }
 
+/// The built-in items always go last.
+fn is_movable(state: &AppState, index: usize) -> bool {
+    let item = state.items.get(index);
+    item.is_some_and(|i| !i.source.is_builtin())
+}
+
+/// Takes the pressed icon to where the mouse is. `false` if none is being moved.
+fn move_item(state: &mut AppState, x: f32) -> bool {
+    let Some((index, from)) = state.pressed else {
+        return false;
+    };
+    if !state.moving {
+        if (x - from).abs() < 8.0 * state.dpi as f32 / 96.0 {
+            return false;
+        }
+        state.moving = true;
+        unsafe { SetCapture(state.hwnd) };
+    }
+    let past = |i: usize, left: bool| {
+        is_movable(state, i)
+            && (if left {
+                x < state.items[i].base_x
+            } else {
+                x > state.items[i].base_x
+            })
+    };
+    let to = if index > 0 && past(index - 1, true) {
+        index - 1
+    } else if past(index + 1, false) {
+        index + 1
+    } else {
+        return true;
+    };
+    state.items.swap(index, to);
+    state.pressed = Some((to, from));
+    crate::render::relayout(state);
+    state.dirty = true;
+    true
+}
+
+fn save_order(state: &mut AppState) {
+    let order: Vec<String> = (0..state.items.len())
+        .filter(|&i| is_movable(state, i))
+        .map(|i| crate::taskbar::order_id(&state.items[i]))
+        .collect();
+    let order = crate::taskbar::merge_order(&state.config.dock_order, order);
+    let value: toml_edit::Value = order.iter().map(String::as_str).collect();
+    state.config.dock_order = order;
+    crate::config::save("dock_order", value);
+}
+
 fn on_mouse_leave(state: &mut AppState) {
     // If the button is released outside, that `WM_LBUTTONUP` never arrives.
     state.lbutton_down = false;
+    state.pressed = None;
     state.cursor_x = None;
     crate::animation::update_targets(state);
     ensure_anim_timer(state, true);
@@ -1282,6 +1456,7 @@ fn on_timer(state: &mut AppState, id: usize) {
             if crate::apps::refresh(state) {
                 relayout_window(state);
             }
+            sync_game(state);
             present(state);
         }
         _ => {}

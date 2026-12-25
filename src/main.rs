@@ -1,16 +1,20 @@
 #![windows_subsystem = "windows"]
 
+mod anim;
 mod animation;
 mod appbar;
 mod apps;
 mod autostart;
+mod backdrop;
 mod config;
 mod drag;
 mod equalizer;
+mod games;
 mod highlight;
 mod icons;
 mod media;
 mod menu;
+mod player;
 mod power;
 mod render;
 mod settings;
@@ -94,6 +98,9 @@ pub struct AppState {
     pub pixmap: Pixmap,
     pub dib: Option<window::DibSection>,
     pub text: Option<text::TextRenderer>,
+    /// Visible bar in window coordinates, as last drawn.
+    pub bar: Option<tiny_skia::Rect>,
+    pub backdrop: backdrop::Backdrop,
     pub dpi: u32,
     pub win_x: i32,
     pub win_y: i32,
@@ -102,6 +109,10 @@ pub struct AppState {
     pub anim_timer: bool,
     pub tracking_mouse: bool,
     pub lbutton_down: bool,
+    /// Icon pressed and where, in case it gets dragged.
+    pub pressed: Option<(usize, f32)>,
+    /// The pressed icon is being moved to another place.
+    pub moving: bool,
     /// Something is being dragged over the dock.
     pub dragging: bool,
     /// One of our menus is open: the dock must not hide underneath it.
@@ -114,6 +125,8 @@ pub struct AppState {
     /// A fullscreen app asked for the front: while it lasts, the dock gives up
     /// topmost so as not to cover it.
     pub fullscreen_app: bool,
+    /// Window of the game being played: the dock and the topbar are not shown.
+    pub game: Option<HWND>,
     /// Keeps `ABM_SETPOS` → `WM_SETTINGCHANGE` → `relayout_window` from
     /// recursing.
     pub relayout_guard: bool,
@@ -134,6 +147,8 @@ impl AppState {
             pixmap: Pixmap::new(1, 1)?,
             dib: None,
             text: None,
+            bar: None,
+            backdrop: backdrop::Backdrop::default(),
             dpi,
             win_x: 0,
             win_y: 0,
@@ -142,11 +157,14 @@ impl AppState {
             anim_timer: false,
             tracking_mouse: false,
             lbutton_down: false,
+            pressed: None,
+            moving: false,
             dragging: false,
             menu_open: false,
             pinned: false,
             appbar_registered: false,
             fullscreen_app: false,
+            game: None,
             relayout_guard: false,
         })
     }
@@ -191,6 +209,7 @@ fn main() {
     window::init_dpi_awareness();
 
     let config = config::load();
+    anim::set_enabled(config.animations);
     let items = taskbar::scan(&config);
     let dpi = window::system_dpi();
 

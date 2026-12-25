@@ -43,7 +43,8 @@
 | **App icon** | Click | Opens the app, brings it to the front, or minimizes it. With several windows, moves on to the next |
 | | Right click | Lists its windows, opens another, runs it as administrator, shows its file or closes it |
 | | Drag something over it | Brings the app to the front so you can drop it there |
-| **Song** | Click | Play or pause |
+| **Song** | Click | Open the song card: cover, progress and controls |
+| | Middle click | Play or pause |
 | **System status** | Click | Opens quick settings |
 | | Scroll | Changes the volume |
 | | Middle click | Mutes |
@@ -88,12 +89,33 @@ Click the dock icon in the tray, or choose **Ajustes…** in the dock menu, to c
 | `autohide` | `true` | Hide the dock when it is not in use |
 | `show_topbar` | `true` | Show the top bar |
 | `hide_taskbar` | `true` | Hide the Windows taskbar while the dock runs |
+| `hide_in_games` | `true` | Hide the dock and the top bar while a game is the active window, even if it is not fullscreen. Games are recognized by the list Windows keeps and by the folders of the stores |
+| `games`, `not_games` | `[]` | Executables (`"game.exe"`) to correct what is detected. Written from the menu of the icon |
 | `reserve_space` | `true` | Keep maximized windows from covering the dock. Only applies with `autohide` off |
 | `show_trash` | `true` | Show the Recycle Bin |
 | `show_desktop` | `true` | Show the Show desktop button |
 | `icon_size` | `40` | Icon size at 100% scaling, from 16 to 256 |
 | `dock_opacity` | `78` | How solid the background of the dock is, from 0 (transparent) to 100 |
 | `topbar_opacity` | `78` | The same for the top bar |
+| `dock_margin` | `0` | Gap between the dock and the edge of the screen, up to 100 |
+| `topbar_height` | `30` | Height of the top bar, from 24 to 64 |
+| `topbar_style` | `"full"` | `"full"`, `"floating"` or `"islands"` |
+| `topbar_left` | `[]` | What goes on the left of the top bar, in order: `"start"`, `"search"`, `"window"`, `"previous"`, `"media"`, `"next"`, `"cpu"`, `"memory"`, `"tray"`, `"network"`, `"volume"`, `"battery"`, `"status"`, `"clock"`, `"desktop"`, `"settings"`, `"power"`. Whatever is in no list is not shown |
+| `topbar_center` | `["media"]` | The same for the center |
+| `topbar_right` | `["tray", "status", "clock", "power"]` | The same for the right |
+| `clock_date` | `"ddd d MMM"` | [Date format](https://learn.microsoft.com/windows/win32/intl/day--month--year--and-era-format-pictures) of the clock, or empty for no date |
+| `clock_seconds` | `false` | Show the seconds |
+| `topbar_percentages` | `false` | Show the volume and the battery with their percentage |
+| `topbar_gap`, `topbar_radius` | `6`, `12` | Separation from the edges and corners of the top bar when it is not full |
+| `topbar_text_size` | `100` | Size of the text of the top bar, in % |
+| `dock_zoom` | `120` | Size of the icon under the mouse, from 100 to 200 % |
+| `dock_gap`, `dock_radius` | `8`, `12` | Space between icons and corners of the dock |
+| `dock_order` | `[]` | Order of the apps. Written when you drag an icon |
+| `dock_effect`, `topbar_effect` | `"none"` | What is seen through each bar: `"none"`, `"blur"` or `"acrylic"` |
+| `dock_color`, `topbar_color` | `"#18181c"` | Background colors |
+| `text_color` | `"#ebebf0"` | Text and icons of the top bar |
+| `borders` | `true` | Thin line around the bars |
+| `animations` | `true` | Menus, panels and the song card open and close smoothly. Also off when Windows has its animations off |
 | `tooltip_delay_ms` | `500` | Delay before a tooltip appears, up to 5000 |
 
 ## <img src=".github/icons/life-buoy.svg" width="20" height="20" alt="" /> Troubleshooting

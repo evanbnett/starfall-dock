@@ -201,6 +201,24 @@ fn is_app_window(hwnd: HWND) -> bool {
     }
 }
 
+pub fn window_exe(hwnd: HWND) -> Option<PathBuf> {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    process_identity(pid).1
+}
+
+/// Title of the active window; `None` if it is not an app. `Err` while it is one
+/// of ours, which should not count.
+pub fn active_title() -> Result<Option<String>, ()> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid == std::process::id() {
+        return Err(());
+    }
+    Ok(is_app_window(hwnd).then(|| window_title(hwnd)))
+}
+
 pub fn window_title(hwnd: HWND) -> String {
     let mut buf = [0u16; 256];
     unsafe { GetWindowTextW(hwnd, &mut buf) };
@@ -256,7 +274,9 @@ pub fn refresh(state: &mut AppState) -> bool {
         .retain(|i| !i.source.is_app() || !i.windows.is_empty());
     let changed = !added.is_empty() || state.items.len() != before;
     if changed {
-        insert_apps(&mut state.items, added);
+        insert_apps(&mut state.items, added, &state.config.dock_order);
+        // The indices shifted.
+        state.pressed = None;
         crate::icons::preload(state);
         // The indices shifted: the tooltip would point at another item.
         state.tooltip.hovered = None;
@@ -266,13 +286,15 @@ pub fn refresh(state: &mut AppState) -> bool {
     changed
 }
 
-/// Unpinned apps go after the pins and before the built-in items.
-pub fn insert_apps(items: &mut Vec<DockItem>, apps: Vec<DockItem>) {
+/// Unpinned apps go after the pins and before the built-in items, unless the
+/// user gave them another place.
+pub fn insert_apps(items: &mut Vec<DockItem>, apps: Vec<DockItem>, order: &[String]) {
     let at = items
         .iter()
         .position(|i| i.source.is_builtin())
         .unwrap_or(items.len());
     items.splice(at..at, apps);
+    crate::taskbar::sort(items, order);
 }
 
 /// The AUMID is looked up in *all* items first: two installed web apps share
